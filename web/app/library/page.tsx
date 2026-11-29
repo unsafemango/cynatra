@@ -71,6 +71,8 @@ export default function LibraryPage() {
   // Which tab/page has been loading long enough to deserve a placeholder.
   const [slowKey, setSlowKey] = useState<string | null>(null);
   const listTop = useRef<HTMLDivElement>(null);
+  // Titles whose thumb is being saved: further presses wait, so saves can't cross.
+  const rating = useRef(new Set<string>());
   const items = data?.items ?? null;
 
   // Restore tab/page from the URL (e.g. coming Back from a title page).
@@ -217,6 +219,9 @@ export default function LibraryPage() {
   };
 
   const react = async (item: Item, reaction: Reaction | null) => {
+    const id = item.title.id;
+    if (rating.current.has(id)) return;
+    rating.current.add(id);
     const before = item.reaction ?? null;
     const patch = (r: Reaction | null) =>
       setData(
@@ -224,10 +229,12 @@ export default function LibraryPage() {
       );
     patch(reaction);
     try {
-      await setReaction(item.title.id, reaction);
+      await setReaction(id, reaction);
     } catch {
       patch(before);
-      setNotice("Couldn't save your reaction. Try again.");
+      setNotice(`Couldn't save your reaction to “${item.title.title}”. Try again.`);
+    } finally {
+      rating.current.delete(id);
     }
   };
 
