@@ -173,6 +173,7 @@ Each entry in the profile is `{key, weight, count}`: a genre name, a decade such
 3. A minimum vote count (150 for movies, 80 for TV) excludes highly rated titles with too few votes to be meaningful.
 4. The picker reads page 1 to get the total, then samples random pages (up to page 100) until it finds an ID that is not excluded.
 5. The optional colorful filter (`look: "colorful"`) scores each candidate's backdrop and poster for colorfulness (Hasler and Süsstrunk), brightness and hue variety, and keeps only vivid titles. Scores are cached for 30 days. Crime, thriller, horror and war titles are excluded unless selected as genres.
+6. A request with a `taste` (sent by the gateway for `matchTaste`) draws better matches from each page first. Liked genres and, to a lesser degree, liked decades raise a title's odds and disliked ones lower them. No genre or decade is ruled out. One time in four, a movie search first looks only for titles with liked people (TMDB can't filter series this way). Up to three titles per search led by a disliked person are passed over, and one of them is still returned if nothing else matches. When the pick has something in common with the user's likes, it is returned as `why`.
 
 ## Testing
 
