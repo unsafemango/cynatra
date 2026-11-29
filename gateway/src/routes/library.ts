@@ -136,9 +136,12 @@ type ServicesReport = { region: string; services: { key: string; name: string; l
 const LIBRARY_SERVICES_TTL = 5 * 60 * 1000;
 const libraryServicesCache = new Map<string, { at: number; services: LibraryService[] }>();
 
+// Ratings don't change which titles are in the library.
+const RATING_PATHS = /^\/(taste|seen\/[^/]+\/reaction)\/?$/;
+
 libraryRouter.use((req, _res, next) => {
   // A watchlist pick only adds a title that's already in the library to History.
-  if (req.method !== "GET" && req.path !== "/watchlist/pick") {
+  if (req.method !== "GET" && req.path !== "/watchlist/pick" && !RATING_PATHS.test(req.path)) {
     for (const key of libraryServicesCache.keys()) if (key.startsWith(`${req.user!.id}:`)) libraryServicesCache.delete(key);
   }
   next();
