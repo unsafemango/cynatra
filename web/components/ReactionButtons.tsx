@@ -28,7 +28,7 @@ export function ReactionButtons({
         aria-pressed={active}
         aria-label={`${label} ${titleName}`}
         title={active ? `Clear your ${kind}` : label}
-        className={`grid place-items-center size-8 rounded-lg border transition-colors ${
+        className={`grid place-items-center size-8 rounded-lg border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
           active ? on : "border-border text-muted hover:text-foreground hover:border-muted"
         }`}
       >
@@ -38,7 +38,7 @@ export function ReactionButtons({
   };
 
   return (
-    <span role="group" aria-label="Your reaction" className={`inline-flex gap-1.5 ${className}`}>
+    <span role="group" aria-label={`Your reaction to ${titleName}`} className={`inline-flex gap-1.5 ${className}`}>
       {btn("like", "Like", ThumbUpIcon, "border-success/60 text-success bg-success/10")}
       {btn("dislike", "Dislike", ThumbDownIcon, "border-accent/60 text-accent bg-accent/10")}
     </span>

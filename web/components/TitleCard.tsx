@@ -216,12 +216,13 @@ export function TitleCard({
           >
             <StableLabel current={status === "seen" ? "✓ Seen" : "Seen it"} all={SEEN_LABELS} />
           </button>
-          {user && status === "seen" && (
-            <ReactionButtons reaction={reaction} onChange={react} titleName={title.title} />
-          )}
           <button onClick={share} className={actionBtn}>
             Share
           </button>
+          {/* After the buttons that are always there, so appearing doesn't move them. */}
+          {user && status === "seen" && (
+            <ReactionButtons reaction={reaction} onChange={react} titleName={title.title} />
+          )}
           {toast}
         </>
       }
