@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CheckIcon, Spinner } from "@/components/icons";
 import { api, type TasteProfile } from "@/lib/api";
 import { resetTaste } from "@/lib/library";
@@ -17,9 +17,17 @@ export function TasteSummary() {
   const [taste, setTaste] = useState<TasteProfile | null>(null);
   const [failed, setFailed] = useState(false);
   const [reset, setReset] = useState<Reset>({ kind: "idle" });
+  // Bumped by "Try again" after a failed load.
+  const [attempt, setAttempt] = useState(0);
+  const status = useRef<HTMLParagraphElement>(null);
 
   // Don't show an old status when coming back to this (kept-alive) page.
   useLayoutEffect(() => () => setReset((r) => (r.kind === "busy" ? r : { kind: "idle" })), []);
+
+  // A reset removes its own button, so move keyboard focus to the confirmation.
+  useEffect(() => {
+    if (reset.kind === "done") status.current?.focus();
+  }, [reset.kind]);
 
   // Runs again when the (kept-alive) page is shown, so new ratings appear.
   useEffect(() => {
@@ -34,7 +42,7 @@ export function TasteSummary() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const startOver = async () => {
     if (!confirm("Reset your taste? This clears every thumbs up and down. Your Seen list stays.")) return;
@@ -50,9 +58,23 @@ export function TasteSummary() {
 
   if (!taste) {
     return failed ? (
-      <p className="text-sm text-muted">Couldn&apos;t load your taste. Try again in a moment.</p>
+      <p role="status" className="text-sm text-muted">
+        Couldn&apos;t load your taste.{" "}
+        <button
+          type="button"
+          onClick={() => {
+            setFailed(false);
+            setAttempt((n) => n + 1);
+          }}
+          className="text-foreground underline underline-offset-4"
+        >
+          Try again
+        </button>
+      </p>
     ) : (
-      <div aria-hidden className="h-16 rounded-2xl bg-surface-2 animate-pulse" />
+      <div role="status" className="h-16 rounded-2xl bg-surface-2 animate-pulse">
+        <span className="sr-only">Loading your taste…</span>
+      </div>
     );
   }
 
@@ -92,7 +114,7 @@ export function TasteSummary() {
             Reset my taste
           </button>
         )}
-        <p aria-live="polite" className="text-sm">
+        <p ref={status} tabIndex={-1} aria-live="polite" className="rounded-md text-sm">
           {reset.kind === "busy" && (
             <span className="inline-flex items-center gap-2 text-muted">
               <Spinner width={14} height={14} /> Resetting…
