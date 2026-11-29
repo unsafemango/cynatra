@@ -9,14 +9,16 @@ import { Pagination } from "@/components/Pagination";
 import { Select, type SelectOption } from "@/components/Select";
 import { WatchlistPickDialog } from "@/components/WatchlistPickDialog";
 import { useRatingText } from "@/components/Rating";
+import { ReactionButtons } from "@/components/ReactionButtons";
 import { StableLabel } from "@/components/StableLabel";
-import { api, formatRuntime, toSlug, type Title } from "@/lib/api";
+import { api, formatRuntime, toSlug, type Reaction, type Title } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { markSeen, removeFromWatchlist, startWatching, stopWatching } from "@/lib/library";
+import { markSeen, removeFromWatchlist, setReaction, startWatching, stopWatching } from "@/lib/library";
 
 type Item = {
   title: Title;
   seen: boolean;
+  reaction?: Reaction | null;
   addedAt?: string;
   pickedAt?: string;
   seenAt?: string;
@@ -69,6 +71,8 @@ export default function LibraryPage() {
   // Which tab/page has been loading long enough to deserve a placeholder.
   const [slowKey, setSlowKey] = useState<string | null>(null);
   const listTop = useRef<HTMLDivElement>(null);
+  // Titles whose thumb is being saved: further presses wait, so saves can't cross.
+  const rating = useRef(new Set<string>());
   const items = data?.items ?? null;
 
   // Restore tab/page from the URL (e.g. coming Back from a title page).
@@ -208,9 +212,30 @@ export default function LibraryPage() {
     // On the Seen tab, unmarking removes the row.
     if (tab === "seen" && !seen) return dropRow(item);
     setData(
-      (cur) => cur && { ...cur, items: cur.items.map((i) => (i.title.id === item.title.id ? { ...i, seen } : i)) },
+      (cur) => cur && { ...cur, items: cur.items.map((i) => (i.title.id === item.title.id ? { ...i, seen, reaction: seen ? i.reaction : null } : i)),
+      },
     );
     setCountsTick((n) => n + 1); // the Seen tab's count changed
+  };
+
+  const react = async (item: Item, reaction: Reaction | null) => {
+    const id = item.title.id;
+    if (rating.current.has(id)) return;
+    rating.current.add(id);
+    const before = item.reaction ?? null;
+    const patch = (r: Reaction | null) =>
+      setData(
+        (cur) => cur && { ...cur, items: cur.items.map((i) => (i.title.id === item.title.id ? { ...i, reaction: r } : i)) },
+      );
+    patch(reaction);
+    try {
+      await setReaction(id, reaction);
+    } catch {
+      patch(before);
+      setNotice(`Couldn't save your reaction to “${item.title.title}”. Try again.`);
+    } finally {
+      rating.current.delete(id);
+    }
   };
 
   const remove = async (item: Item) => {
@@ -304,6 +329,9 @@ export default function LibraryPage() {
           </p>
         )}
         {error && <p className="text-accent">{error}</p>}
+        {tab === "seen" && items && items.length > 0 && !items.some((i) => i.reaction) && (
+          <p className="mb-4 text-sm text-muted">Give a title a thumbs up or down so your spins can learn what you like.</p>
+        )}
         {showSkeleton && <ListSkeleton rows={Math.min(3, counts?.[tab] ?? 3)} />}
         {(items?.length === 0 || knownEmpty) && (
           <p className="text-muted text-center py-12">
@@ -395,6 +423,13 @@ export default function LibraryPage() {
                         >
                           <StableLabel current={item.seen ? "✓ Seen" : "Mark seen"} all={["Mark seen", "✓ Seen"]} />
                         </button>
+                        {item.seen && (
+                          <ReactionButtons
+                            reaction={item.reaction}
+                            onChange={(r) => react(item, r)}
+                            titleName={item.title.title}
+                          />
+                        )}
                         {(tab === "watchlist" || tab === "history") && (
                           <AddToShortlistButton title={item.title} className={`${btn} ${quietBtn}`} />
                         )}

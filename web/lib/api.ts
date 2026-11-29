@@ -9,6 +9,9 @@ export type Provider = { name: string; logo: string };
 
 export type LibraryStatus = "watchlist" | "watching" | "seen";
 
+/** A thumbs up or down on a title they've seen. */
+export type Reaction = "like" | "dislike";
+
 export type Title = {
   id: string; // "movie:123" | "tv:456"
   tmdbId: number;
@@ -37,6 +40,23 @@ export type Title = {
   gem?: boolean;
   /** On spin results for logged-in users: where it already is in their library. */
   library?: LibraryStatus;
+  /** On spins that matched the viewer's taste: what it has in common with their likes. */
+  why?: Why;
+};
+
+export type Why = { people?: string[]; genres?: string[]; decade?: number };
+
+/** A trait's pull on the taste profile: positive for liked, negative for disliked. */
+export type Weighted<K> = { key: K; weight: number; count: number };
+
+/** What the user's likes and dislikes add up to (GET /api/me/taste), strongest first. */
+export type TasteProfile = {
+  /** Titles rated so far. */
+  ratings: number;
+  genres: Weighted<string>[];
+  decades: Weighted<number>[];
+  /** key is the TMDB person ID, for /p/:id. */
+  people: (Weighted<number> & { name: string })[];
 };
 
 /** Someone credited on a title; id opens /p/:id. */

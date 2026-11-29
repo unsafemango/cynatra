@@ -61,6 +61,19 @@ CREATE TABLE IF NOT EXISTS seen (
 ALTER TABLE seen ADD COLUMN IF NOT EXISTS title jsonb;
 CREATE INDEX IF NOT EXISTS seen_user_seen_at ON seen (user_id, seen_at DESC);
 
+-- Thumbs up or down on a seen title; null means no opinion. Used to steer
+-- spins toward what the user liked.
+ALTER TABLE seen ADD COLUMN IF NOT EXISTS reaction text;
+ALTER TABLE seen ADD COLUMN IF NOT EXISTS reacted_at timestamptz;
+DO $$ BEGIN
+  ALTER TABLE seen ADD CONSTRAINT seen_reaction_check CHECK (reaction IN ('like', 'dislike'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- The cast and director of a rated title, [{"id": 525, "name": "..."}], saved
+-- when it's rated so the taste profile can score people.
+ALTER TABLE seen ADD COLUMN IF NOT EXISTS people jsonb;
+
 -- Started but not finished. Marking a title seen removes it from here.
 CREATE TABLE IF NOT EXISTS watching (
   user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

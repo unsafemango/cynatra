@@ -103,7 +103,7 @@ Authentication is optional for `POST /api/pick` and is not used by the other end
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/pick` | Returns one random title. Body: `{type, genres[], minRating, yearFrom?, yearTo?, maxRuntime?, language?, region?, excludeIds[], excludeSeen?}`. Picks for signed-in users skip seen and in-progress titles and are saved to history. |
+| POST | `/api/pick` | Returns one random title. Body: `{type, genres[], minRating, yearFrom?, yearTo?, maxRuntime?, language?, region?, excludeIds[], excludeSeen?, matchTaste?}`. Picks for signed-in users skip seen and in-progress titles and are saved to history. With `matchTaste` (default `false`), they also lean toward the user's [taste](#ratings-and-taste), and a result may say why in `why: {people?, genres?, decade?}`. |
 | POST | `/api/browse` | Most popular titles matching the pick filters |
 | GET | `/api/genres` | Genre slugs and labels |
 | GET | `/api/providers?region=` | Streaming services available in a country |
@@ -133,7 +133,7 @@ All `/api/me` endpoints require authentication.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/me/counts` | Item counts: `{watchlist, watching, seen, history}` |
-| GET | `/api/me/status/:titleId` | Where a title is in the library: `seen`, `watching`, `watchlist` or `null` |
+| GET | `/api/me/status/:titleId` | `{status, reaction}`: where a title is in the library (`seen`, `watching`, `watchlist` or `null`) and its rating (`like`, `dislike` or `null`) |
 | GET, POST | `/api/me/watchlist` | List the watchlist, or add a title object |
 | DELETE | `/api/me/watchlist/:titleId` | Remove a title from the watchlist |
 | POST | `/api/me/watchlist/pick` | Random unseen title from the watchlist. Body: `{excludeIds[]}`. Returns 404 with `code: "empty"` or `"exhausted"` when none is available. |
@@ -141,13 +141,26 @@ All `/api/me` endpoints require authentication.
 | DELETE | `/api/me/watching/:titleId` | Remove a title from Watching |
 | GET, DELETE | `/api/me/history` | List or clear pick history |
 | GET | `/api/me/seen` | Titles marked as seen, newest first |
-| PUT, DELETE | `/api/me/seen/:titleId` | Mark or unmark a title as seen. The optional PUT body is the title object. PUT also removes the title from Watching. |
+| PUT, DELETE | `/api/me/seen/:titleId` | Mark or unmark a title as seen. The optional PUT body is the title object. PUT also removes the title from Watching. Unmarking also removes the rating. |
 | POST | `/api/me/seen/import` | `{ids[]}`. Copies seen marks made while signed out to the account. |
 | GET, PUT | `/api/me/services` | Streaming services for the user's Watchlist and Watching titles, or update the user's subscriptions |
 | GET | `/api/me/services/subscribed` | Services the user subscribes to |
 | GET | `/api/me/services/library` | Services that carry titles in the library, with a count for each tab |
 
-`GET /api/me/watchlist`, `/watching`, `/seen` and `/history` are paginated with `?page=1&pageSize=10` (maximum 50) and return `{items, total, page, pageSize}`.
+`GET /api/me/watchlist`, `/watching`, `/seen` and `/history` are paginated with `?page=1&pageSize=10` (maximum 50) and return `{items, total, page, pageSize}`. Watchlist, Seen and History items include `reaction` (`like`, `dislike` or `null`).
+
+### Ratings and taste
+
+These endpoints require authentication. Only titles marked as seen can be rated.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| PUT | `/api/me/seen/:titleId/reaction` | Rate a seen title. Body: `{reaction: "like" \| "dislike"}`. Returns 404 if the title isn't marked as seen. |
+| DELETE | `/api/me/seen/:titleId/reaction` | Clear a rating |
+| GET | `/api/me/taste` | The taste profile: `{ratings, genres[], decades[], people[]}` |
+| DELETE | `/api/me/taste` | Clear every rating and start the profile over. Seen marks stay. Returns `{cleared}`. |
+
+Each entry in the profile is `{key, weight, count}`: a genre name, a decade such as `1990`, or a TMDB person ID (people also have a `name`). The weight is positive for traits the user liked and negative for ones they disliked, and each list holds up to 12 entries, strongest first. People are a title's creators, directors and top five cast members. They are looked up in the background after a rating, so they can appear in the profile a moment later.
 
 ### Support
 
@@ -160,6 +173,7 @@ All `/api/me` endpoints require authentication.
 3. A minimum vote count (150 for movies, 80 for TV) excludes highly rated titles with too few votes to be meaningful.
 4. The picker reads page 1 to get the total, then samples random pages (up to page 100) until it finds an ID that is not excluded.
 5. The optional colorful filter (`look: "colorful"`) scores each candidate's backdrop and poster for colorfulness (Hasler and Süsstrunk), brightness and hue variety, and keeps only vivid titles. Scores are cached for 30 days. Crime, thriller, horror and war titles are excluded unless selected as genres.
+6. A request with a `taste` (sent by the gateway for `matchTaste`) draws better matches from each page first. Liked genres and, to a lesser degree, liked decades raise a title's odds and disliked ones lower them. No genre or decade is ruled out. One time in four, a movie search first looks only for titles with liked people (TMDB can't filter series this way). Up to three titles per search led by a disliked person are passed over, and one of them is still returned if nothing else matches. When the pick has something in common with the user's likes, it is returned as `why`.
 
 ## Testing
 
