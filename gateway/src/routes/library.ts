@@ -4,6 +4,8 @@ import { requireAuth, requireDb } from "../auth.js";
 import { DEFAULT_REGION } from "../config.js";
 import { pool } from "../db/index.js";
 import { callPicker, refreshIMDb } from "../picker.js";
+import { getReaction, REACTIONS, savePeople, setReaction } from "../reactions.js";
+import { loadTaste, ratedWithoutPeople, resetTaste } from "../taste.js";
 import { libraryStatus } from "./pick.js";
 
 // Watchlist, pick history and "seen" marks for the logged-in user.
@@ -16,7 +18,7 @@ const titleId = z.string().regex(/^(movie|tv):\d+$/);
 const titleBody = z
   .object({ id: titleId, title: z.string() })
   .passthrough()
-  .transform(({ details: _details, library: _library, ...snapshot }) => snapshot);
+  .transform(({ details: _details, library: _library, why: _why, ...snapshot }) => snapshot);
 
 const PAGE_SIZE = 10;
 
@@ -109,13 +111,18 @@ libraryRouter.put("/services", async (req, res) => {
   res.json({ subscribed: unique });
 });
 
-// Where one title is in the user's library: "seen", "watching", "watchlist" or null.
+// Where one title is in the user's library: "seen", "watching", "watchlist" or null,
+// plus their like/dislike if they gave one.
 libraryRouter.get("/status/:titleId", async (req, res) => {
   if (!titleId.safeParse(req.params.titleId).success) {
     res.status(400).json({ error: "Invalid title id" });
     return;
   }
-  res.json({ status: (await libraryStatus(req.user!.id, req.params.titleId)) ?? null });
+  const [status, reaction] = await Promise.all([
+    libraryStatus(req.user!.id, req.params.titleId),
+    getReaction(pool!, req.user!.id, req.params.titleId),
+  ]);
+  res.json({ status: status ?? null, reaction });
 });
 
 // ---- Streaming-service filter for the Library tabs ----
@@ -129,9 +136,12 @@ type ServicesReport = { region: string; services: { key: string; name: string; l
 const LIBRARY_SERVICES_TTL = 5 * 60 * 1000;
 const libraryServicesCache = new Map<string, { at: number; services: LibraryService[] }>();
 
+// Ratings don't change which titles are in the library.
+const RATING_PATHS = /^\/(taste|seen\/[^/]+\/reaction)\/?$/;
+
 libraryRouter.use((req, _res, next) => {
   // A watchlist pick only adds a title that's already in the library to History.
-  if (req.method !== "GET" && req.path !== "/watchlist/pick") {
+  if (req.method !== "GET" && req.path !== "/watchlist/pick" && !RATING_PATHS.test(req.path)) {
     for (const key of libraryServicesCache.keys()) if (key.startsWith(`${req.user!.id}:`)) libraryServicesCache.delete(key);
   }
   next();
@@ -224,7 +234,7 @@ libraryRouter.get("/watchlist", async (req, res) => {
     req,
     res,
     "SELECT count(*)::int AS n FROM watchlist WHERE user_id = $1 AND ($2::text[] IS NULL OR title_id = ANY($2))",
-    `SELECT w.title, w.added_at AS "addedAt", (s.title_id IS NOT NULL) AS seen
+    `SELECT w.title, w.added_at AS "addedAt", (s.title_id IS NOT NULL) AS seen, s.reaction
        FROM watchlist w
        LEFT JOIN seen s ON s.user_id = w.user_id AND s.title_id = w.title_id
       WHERE w.user_id = $1 AND ($2::text[] IS NULL OR w.title_id = ANY($2))
@@ -353,7 +363,7 @@ libraryRouter.get("/history", async (req, res) => {
     req,
     res,
     "SELECT count(*)::int AS n FROM history WHERE user_id = $1 AND ($2::text[] IS NULL OR title_id = ANY($2))",
-    `SELECT h.id, h.title, h.picked_at AS "pickedAt", (s.title_id IS NOT NULL) AS seen
+    `SELECT h.id, h.title, h.picked_at AS "pickedAt", (s.title_id IS NOT NULL) AS seen, s.reaction
        FROM history h
        LEFT JOIN seen s ON s.user_id = h.user_id AND s.title_id = h.title_id
       WHERE h.user_id = $1 AND ($2::text[] IS NULL OR h.title_id = ANY($2))
@@ -408,7 +418,7 @@ libraryRouter.get("/seen", async (req, res) => {
     req,
     res,
     "SELECT count(*)::int AS n FROM seen WHERE user_id = $1 AND title IS NOT NULL AND ($2::text[] IS NULL OR title_id = ANY($2))",
-    `SELECT s.title, s.seen_at AS "seenAt", true AS seen
+    `SELECT s.title, s.seen_at AS "seenAt", true AS seen, s.reaction
        FROM seen s
       WHERE s.user_id = $1 AND s.title IS NOT NULL AND ($2::text[] IS NULL OR s.title_id = ANY($2))
       ORDER BY s.seen_at DESC, s.title_id
@@ -433,6 +443,48 @@ libraryRouter.put("/seen/:titleId", async (req, res) => {
   // Seen means finished, so it's no longer in progress.
   await pool!.query("DELETE FROM watching WHERE user_id = $1 AND title_id = $2", [req.user!.id, req.params.titleId]);
   res.json({ ok: true });
+});
+
+// Thumbs up or down on a seen title. DELETE clears it.
+libraryRouter.put("/seen/:titleId/reaction", async (req, res) => {
+  const body = z.object({ reaction: z.enum(REACTIONS) }).safeParse(req.body);
+  if (!titleId.safeParse(req.params.titleId).success || !body.success) {
+    res.status(400).json({ error: "Invalid title id or reaction" });
+    return;
+  }
+  if (!(await setReaction(pool!, req.user!.id, req.params.titleId, body.data.reaction))) {
+    res.status(404).json({ error: "Mark the title as seen before rating it" });
+    return;
+  }
+  const { rows } = await pool!.query<{ region: string }>("SELECT region FROM users WHERE id = $1", [req.user!.id]);
+  // Don't make the thumb wait on the picker.
+  void savePeople(pool!, req.user!.id, req.params.titleId, rows[0]?.region ?? DEFAULT_REGION);
+  res.json({ reaction: body.data.reaction });
+});
+
+libraryRouter.delete("/seen/:titleId/reaction", async (req, res) => {
+  if (!titleId.safeParse(req.params.titleId).success) {
+    res.status(400).json({ error: "Invalid title id" });
+    return;
+  }
+  await setReaction(pool!, req.user!.id, req.params.titleId, null);
+  res.json({ reaction: null });
+});
+
+// What the user's likes and dislikes say about their taste.
+libraryRouter.get("/taste", async (req, res) => {
+  const userId = req.user!.id;
+  res.json(await loadTaste(pool!, userId));
+  // Fill in people for titles rated before they were tracked; shows up next time.
+  const { rows } = await pool!.query<{ region: string }>("SELECT region FROM users WHERE id = $1", [userId]);
+  for (const id of await ratedWithoutPeople(pool!, userId)) {
+    void savePeople(pool!, userId, id, rows[0]?.region ?? DEFAULT_REGION);
+  }
+});
+
+// Starts the taste profile over. Seen marks stay.
+libraryRouter.delete("/taste", async (req, res) => {
+  res.json({ cleared: await resetTaste(pool!, req.user!.id) });
 });
 
 // "Seen it" marks made while logged out (kept in the browser), copied to the
